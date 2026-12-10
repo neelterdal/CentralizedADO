@@ -1,2 +1,30 @@
-[Expression.Error] The import Fact_Epic_State_Transitions matches no exports. Did you miss a module reference?DetailsisRecoverable: True
-isExpected: True
+
+let
+    Source = Fact_Epic_Delivery,
+
+    SelectedColumns = Table.SelectColumns(
+        Source,
+        {
+            "Work Item Id",
+            "Title",
+            "Project Name",
+            "State",
+            "Epic Type",
+            "Epic Type Full Form",
+            "ExploreDate",
+            "CompletionDate",
+            "CompletionState",
+            "DurationDays",
+            "Delivery Status"
+        }
+    ),
+
+    SortedRows = Table.Sort(
+        SelectedColumns,
+        {
+            {"Project Name", Order.Ascending},
+            {"Work Item Id", Order.Ascending}
+        }
+    )
+in
+    SortedRows
