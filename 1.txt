@@ -1,1 +1,131 @@
-https://analytics.dev.azure.com/BHGDataAndAnalytics/_odata/v4.0-preview/WorkItemRevisions
+
+let
+    // Source: Historical daily Epic snapshots
+    Source = q_Epic_History,
+
+    // Keep only the columns required for transition detection
+    SelectedColumns =
+        Table.SelectColumns(
+            Source,
+            {
+                "Work Item Id",
+                "Title",
+                "Project Name",
+                "State",
+                "Date"
+            }
+        ),
+
+    // Set data types
+    ChangedTypes =
+        Table.TransformColumnTypes(
+            SelectedColumns,
+            {
+                {"Work Item Id", Int64.Type},
+                {"Title", type text},
+                {"Project Name", type text},
+                {"State", type text},
+                {"Date", type date}
+            }
+        ),
+
+    // Remove records without an Epic ID, date or state
+    FilteredRows =
+        Table.SelectRows(
+            ChangedTypes,
+            each
+                [Work Item Id] <> null
+                and [Date] <> null
+                and [State] <> null
+        ),
+
+    // Group snapshots by Epic
+    GroupedEpics =
+        Table.Group(
+            FilteredRows,
+            {"Work Item Id"},
+            {
+                {
+                    "Transitions",
+                    (EpicTable) =>
+                        let
+                            // Sort each Epic's snapshots chronologically
+                            SortedSnapshots =
+                                Table.Sort(
+                                    EpicTable,
+                                    {{"Date", Order.Ascending}}
+                                ),
+
+                            // Capture the sequence of states
+                            States =
+                                List.Buffer(
+                                    SortedSnapshots[State]
+                                ),
+
+                            // Add sequential index
+                            AddedIndex =
+                                Table.AddIndexColumn(
+                                    SortedSnapshots,
+                                    "SnapshotIndex",
+                                    0,
+                                    1,
+                                    Int64.Type
+                                ),
+
+                            // Retrieve the previous snapshot's state
+                            AddedPreviousState =
+                                Table.AddColumn(
+                                    AddedIndex,
+                                    "Previous State",
+                                    each
+                                        if [SnapshotIndex] = 0
+                                        then null
+                                        else States{[SnapshotIndex] - 1},
+                                    type nullable text
+                                ),
+
+                            // Retain only actual state changes
+                            ActualTransitions =
+                                Table.SelectRows(
+                                    AddedPreviousState,
+                                    each
+                                        [Previous State] <> null
+                                        and [Previous State] <> [State]
+                                ),
+
+                            // Remove technical index
+                            RemovedIndex =
+                                Table.RemoveColumns(
+                                    ActualTransitions,
+                                    {"SnapshotIndex"}
+                                )
+
+                        in
+                            RemovedIndex
+                }
+            }
+        ),
+
+    // Combine all Epic transitions
+    CombinedTransitions =
+        Table.Combine(GroupedEpics[Transitions]),
+
+    // Rename snapshot date to transition date
+    RenamedDate =
+        Table.RenameColumns(
+            CombinedTransitions,
+            {{"Date", "Transition Date"}}
+        ),
+
+    // Sort final output
+    FinalResult =
+        Table.Sort(
+            RenamedDate,
+            {
+                {"Work Item Id", Order.Ascending},
+                {"Transition Date", Order.Ascending}
+            }
+        )
+
+in
+    FinalResult
