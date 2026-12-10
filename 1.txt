@@ -1,1 +1,1 @@
-https://analytics.dev.azure.com/{OrganizationName}/_odata/v4.0-preview/WorkItemRevisions
+https://analytics.dev.azure.com/BHGDataAndAnalytics/_odata/v4.0-preview/WorkItemRevisions
