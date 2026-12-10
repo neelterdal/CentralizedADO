@@ -1,9 +1,17 @@
 
 let
-    // Source: Historical daily Epic snapshots
-    Source = q_Epic_History,
+    // Business configuration
+    CompletionStates = {
+        "Done",
+        "Production",
+        "Adopt"
+    },
 
-    // Keep only the columns required for transition detection
+    StartState = "Explore",
+
+    // Current Epic population
+    Source = q_Epic_Current,
+
     SelectedColumns =
         Table.SelectColumns(
             Source,
@@ -11,12 +19,10 @@ let
                 "Work Item Id",
                 "Title",
                 "Project Name",
-                "State",
-                "Date"
+                "State"
             }
         ),
 
-    // Set data types
     ChangedTypes =
         Table.TransformColumnTypes(
             SelectedColumns,
@@ -24,106 +30,191 @@ let
                 {"Work Item Id", Int64.Type},
                 {"Title", type text},
                 {"Project Name", type text},
-                {"State", type text},
-                {"Date", type date}
+                {"State", type text}
             }
         ),
 
-    // Remove records without an Epic ID, date or state
-    FilteredRows =
-        Table.SelectRows(
+    // Classify Epic based on title prefix
+    AddedEpicType =
+        Table.AddColumn(
             ChangedTypes,
+            "Epic Type",
             each
-                [Work Item Id] <> null
-                and [Date] <> null
-                and [State] <> null
+                let
+                    EpicTitle =
+                        if [Title] = null
+                        then ""
+                        else Text.Trim([Title])
+                in
+                    if Text.StartsWith(
+                        EpicTitle,
+                        "Ad-Hoc Request",
+                        Comparer.OrdinalIgnoreCase
+                    ) then "Ad-Hoc Request"
+
+                    else if Text.StartsWith(
+                        EpicTitle,
+                        "Quick Win",
+                        Comparer.OrdinalIgnoreCase
+                    ) then "Quick Win"
+
+                    else if Text.StartsWith(
+                        EpicTitle,
+                        "Data Product",
+                        Comparer.OrdinalIgnoreCase
+                    ) then "Data Product"
+
+                    else if Text.StartsWith(
+                        EpicTitle,
+                        "BI Product",
+                        Comparer.OrdinalIgnoreCase
+                    ) then "BI Product"
+
+                    else "Unclassified",
+            type text
         ),
 
-    // Group snapshots by Epic
-    GroupedEpics =
+    // Reference detected state transitions
+    TransitionSource =
+        Fact_Epic_State_Transitions,
+
+    // Group transitions by Epic
+    GroupedTransitions =
         Table.Group(
-            FilteredRows,
+            TransitionSource,
             {"Work Item Id"},
             {
                 {
-                    "Transitions",
-                    (EpicTable) =>
+                    "Lifecycle",
+                    (EpicTransitions) =>
                         let
-                            // Sort each Epic's snapshots chronologically
-                            SortedSnapshots =
+                            SortedTransitions =
                                 Table.Sort(
-                                    EpicTable,
-                                    {{"Date", Order.Ascending}}
+                                    EpicTransitions,
+                                    {
+                                        {
+                                            "Transition Date",
+                                            Order.Ascending
+                                        }
+                                    }
                                 ),
 
-                            // Capture the sequence of states
-                            States =
-                                List.Buffer(
-                                    SortedSnapshots[State]
-                                ),
-
-                            // Add sequential index
-                            AddedIndex =
-                                Table.AddIndexColumn(
-                                    SortedSnapshots,
-                                    "SnapshotIndex",
-                                    0,
-                                    1,
-                                    Int64.Type
-                                ),
-
-                            // Retrieve the previous snapshot's state
-                            AddedPreviousState =
-                                Table.AddColumn(
-                                    AddedIndex,
-                                    "Previous State",
-                                    each
-                                        if [SnapshotIndex] = 0
-                                        then null
-                                        else States{[SnapshotIndex] - 1},
-                                    type nullable text
-                                ),
-
-                            // Retain only actual state changes
-                            ActualTransitions =
+                            // First transition into Explore
+                            ExploreRows =
                                 Table.SelectRows(
-                                    AddedPreviousState,
-                                    each
-                                        [Previous State] <> null
-                                        and [Previous State] <> [State]
+                                    SortedTransitions,
+                                    each [State] = StartState
                                 ),
 
-                            // Remove technical index
-                            RemovedIndex =
-                                Table.RemoveColumns(
-                                    ActualTransitions,
-                                    {"SnapshotIndex"}
+                            ExploreDate =
+                                if Table.IsEmpty(ExploreRows)
+                                then null
+                                else ExploreRows{0}[Transition Date],
+
+                            // Completion must occur after Explore
+                            CompletionRows =
+                                if ExploreDate = null
+                                then #table(
+                                    {"State", "Transition Date"},
+                                    {}
                                 )
+                                else
+                                    Table.SelectRows(
+                                        SortedTransitions,
+                                        each
+                                            List.Contains(
+                                                CompletionStates,
+                                                [State]
+                                            )
+                                            and [Transition Date] >= ExploreDate
+                                    ),
+
+                            CompletionDate =
+                                if Table.IsEmpty(CompletionRows)
+                                then null
+                                else CompletionRows{0}[Transition Date],
+
+                            CompletionState =
+                                if Table.IsEmpty(CompletionRows)
+                                then null
+                                else CompletionRows{0}[State],
+
+                            DurationDays =
+                                if ExploreDate = null
+                                    or CompletionDate = null
+                                then null
+                                else
+                                    Duration.Days(
+                                        CompletionDate - ExploreDate
+                                    )
 
                         in
-                            RemovedIndex
+                            [
+                                ExploreDate = ExploreDate,
+                                CompletionDate = CompletionDate,
+                                CompletionState = CompletionState,
+                                DurationDays = DurationDays
+                            ],
+                    type record
                 }
             }
         ),
 
-    // Combine all Epic transitions
-    CombinedTransitions =
-        Table.Combine(GroupedEpics[Transitions]),
-
-    // Rename snapshot date to transition date
-    RenamedDate =
-        Table.RenameColumns(
-            CombinedTransitions,
-            {{"Date", "Transition Date"}}
+    ExpandedLifecycle =
+        Table.ExpandRecordColumn(
+            GroupedTransitions,
+            "Lifecycle",
+            {
+                "ExploreDate",
+                "CompletionDate",
+                "CompletionState",
+                "DurationDays"
+            }
         ),
 
-    // Sort final output
+    // Join lifecycle information to every current Epic
+    MergedLifecycle =
+        Table.NestedJoin(
+            AddedEpicType,
+            {"Work Item Id"},
+            ExpandedLifecycle,
+            {"Work Item Id"},
+            "LifecycleData",
+            JoinKind.LeftOuter
+        ),
+
+    ExpandedLifecycleData =
+        Table.ExpandTableColumn(
+            MergedLifecycle,
+            "LifecycleData",
+            {
+                "ExploreDate",
+                "CompletionDate",
+                "CompletionState",
+                "DurationDays"
+            }
+        ),
+
+    // Reporting status
+    AddedDeliveryStatus =
+        Table.AddColumn(
+            ExpandedLifecycleData,
+            "Delivery Status",
+            each
+                if [ExploreDate] = null
+                then "Not Started"
+                else if [CompletionDate] = null
+                then "In Progress"
+                else "Completed",
+            type text
+        ),
+
     FinalResult =
         Table.Sort(
-            RenamedDate,
+            AddedDeliveryStatus,
             {
-                {"Work Item Id", Order.Ascending},
-                {"Transition Date", Order.Ascending}
+                {"Project Name", Order.Ascending},
+                {"Work Item Id", Order.Ascending}
             }
         )
 
