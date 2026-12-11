@@ -1,8 +1,9 @@
+
 let
-    // Source: Historical daily Epic snapshots
+    // 1. Source: Historical daily Epic snapshots
     Source = q_Epic_History,
 
-    // Keep only the columns required for transition detection
+    // 2. Select required columns
     SelectedColumns =
         Table.SelectColumns(
             Source,
@@ -15,7 +16,7 @@ let
             }
         ),
 
-    // Set data types
+    // 3. Set data types
     ChangedTypes =
         Table.TransformColumnTypes(
             SelectedColumns,
@@ -28,7 +29,7 @@ let
             }
         ),
 
-    // Remove records without an Epic ID, date or state
+    // 4. Remove invalid records
     FilteredRows =
         Table.SelectRows(
             ChangedTypes,
@@ -36,29 +37,64 @@ let
                 [Work Item Id] <> null
                 and [Date] <> null
                 and [State] <> null
+                and Text.Trim([State]) <> ""
         ),
 
-    // Group snapshots by Epic
+    // 5. Normalize state for comparison
+    AddedNormalizedState =
+        Table.AddColumn(
+            FilteredRows,
+            "Normalized State",
+            each Text.Upper(Text.Trim([State])),
+            type text
+        ),
+
+    // 6. Identify duplicate dates with conflicting states
+    DuplicateDateGroups =
+        Table.Group(
+            AddedNormalizedState,
+            {"Work Item Id", "Date"},
+            {
+                {
+                    "DistinctStates",
+                    each List.Distinct([Normalized State]),
+                    type list
+                }
+            }
+        ),
+
+    ConflictingDates =
+        Table.SelectRows(
+            DuplicateDateGroups,
+            each List.Count([DistinctStates]) > 1
+        ),
+
+    ConflictingEpicIds =
+        List.Buffer(
+            List.Distinct(ConflictingDates[Work Item Id])
+        ),
+
+    // 7. Group snapshots by Epic
     GroupedEpics =
         Table.Group(
-            FilteredRows,
+            AddedNormalizedState,
             {"Work Item Id"},
             {
                 {
                     "Transitions",
                     (EpicTable) =>
                         let
-                            // Sort each Epic's snapshots chronologically
+                            // Sort chronologically
                             SortedSnapshots =
                                 Table.Sort(
                                     EpicTable,
                                     {{"Date", Order.Ascending}}
                                 ),
 
-                            // Capture the sequence of states
+                            // Get normalized state sequence
                             States =
                                 List.Buffer(
-                                    SortedSnapshots[State]
+                                    SortedSnapshots[Normalized State]
                                 ),
 
                             // Add sequential index
@@ -71,25 +107,26 @@ let
                                     Int64.Type
                                 ),
 
-                            // Retrieve the previous snapshot's state
+                            // Identify previous state
                             AddedPreviousState =
                                 Table.AddColumn(
                                     AddedIndex,
                                     "Previous State",
                                     each
-                                        if [SnapshotIndex] = 0
-                                        then null
-                                        else States{[SnapshotIndex] - 1},
+                                        if [SnapshotIndex] = 0 then
+                                            null
+                                        else
+                                            States{[SnapshotIndex] - 1},
                                     type nullable text
                                 ),
 
-                            // Retain only actual state changes
+                            // Retain actual state changes
                             ActualTransitions =
                                 Table.SelectRows(
                                     AddedPreviousState,
                                     each
                                         [Previous State] <> null
-                                        and [Previous State] <> [State]
+                                        and [Previous State] <> [Normalized State]
                                 ),
 
                             // Remove technical index
@@ -97,26 +134,37 @@ let
                                 Table.RemoveColumns(
                                     ActualTransitions,
                                     {"SnapshotIndex"}
-                                )
+                                ),
 
+                            // Flag Epics with conflicting same-day snapshots
+                            AddedConflictFlag =
+                                Table.AddColumn(
+                                    RemovedIndex,
+                                    "Has Duplicate Date Conflict",
+                                    each List.Contains(
+                                        ConflictingEpicIds,
+                                        [Work Item Id]
+                                    ),
+                                    type logical
+                                )
                         in
-                            RemovedIndex
+                            AddedConflictFlag
                 }
             }
         ),
 
-    // Combine all Epic transitions
+    // 8. Combine transitions
     CombinedTransitions =
         Table.Combine(GroupedEpics[Transitions]),
 
-    // Rename snapshot date to transition date
+    // 9. Rename Date column
     RenamedDate =
         Table.RenameColumns(
             CombinedTransitions,
             {{"Date", "Transition Date"}}
         ),
 
-    // Sort final output
+    // 10. Final sorting
     FinalResult =
         Table.Sort(
             RenamedDate,
