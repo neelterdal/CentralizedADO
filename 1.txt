@@ -1,3 +1,14 @@
+Average Cycle Time (Days) =
+AVERAGEX(
+    FILTER(
+        Fact_Epic_Delivery,
+        Fact_Epic_Delivery[Delivery Status] = "Completed"
+            && NOT ISBLANK(Fact_Epic_Delivery[DurationDays])
+            && Fact_Epic_Delivery[DurationDays] >= 0
+    ),
+    Fact_Epic_Delivery[DurationDays]
+)
+
 Completed Epics =
 CALCULATE(
     DISTINCTCOUNT(Fact_Epic_Delivery[Work Item Id]),
