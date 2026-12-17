@@ -1,13 +1,46 @@
-Dim_Date =
-ADDCOLUMNS(
-    CALENDAR(
-        DATE(2026, 1, 1),
-        DATE(2027, 12, 31)
-    ),
-    "Year", YEAR([Date]),
-    "Month Number", MONTH([Date]),
-    "Month", FORMAT([Date], "MMM"),
-    "Month Year", FORMAT([Date], "MMM yyyy"),
-    "Month Year Sort", YEAR([Date]) * 100 + MONTH([Date]),
-    "Quarter", "Q" & FORMAT([Date], "Q")
+Completed Epics =
+CALCULATE(
+    DISTINCTCOUNT(Fact_Epic_Delivery[Work Item Id]),
+    Fact_Epic_Delivery[Delivery Status] = "Completed"
+)
+
+Average Cycle Time (Days) =
+CALCULATE(
+    AVERAGE(Fact_Epic_Delivery[DurationDays]),
+    Fact_Epic_Delivery[Delivery Status] = "Completed"
+)
+
+Total Epics =
+DISTINCTCOUNT(Fact_Epic_Delivery[Work Item Id])
+
+
+In Progress Epics =
+CALCULATE(
+    DISTINCTCOUNT(Fact_Epic_Delivery[Work Item Id]),
+    Fact_Epic_Delivery[Delivery Status] = "In Progress"
+)
+
+Not Started Epics =
+CALCULATE(
+    DISTINCTCOUNT(Fact_Epic_Delivery[Work Item Id]),
+    Fact_Epic_Delivery[Delivery Status] = "Not Started"
+)
+
+Completed Delivery Volume =
+[Completed Epics]
+
+Avg Explore to Adopt Days =
+CALCULATE(
+    AVERAGE(Fact_Epic_Delivery[DurationDays]),
+    Fact_Epic_Delivery[Delivery Status] = "Completed",
+    NOT ISBLANK(Fact_Epic_Delivery[ExploreDate]),
+    NOT ISBLANK(Fact_Epic_Delivery[CompletionDate])
+)
+
+
+Completion Rate =
+DIVIDE(
+    [Completed Epics],
+    [Total Epics],
+    0
 )
