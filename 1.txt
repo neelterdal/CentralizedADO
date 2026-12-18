@@ -1,3 +1,18 @@
+Dim_Date =
+ADDCOLUMNS(
+    CALENDAR(
+        DATE(2026, 1, 1),
+        DATE(2027, 12, 31)
+    ),
+    "Year", YEAR([Date]),
+    "Month Number", MONTH([Date]),
+    "Month", FORMAT([Date], "MMM"),
+    "Month Year", FORMAT([Date], "MMM yyyy"),
+    "Month Year Sort", YEAR([Date]) * 100 + MONTH([Date]),
+    "Quarter", "Q" & FORMAT([Date], "Q")
+)
+
+
 Average Cycle Time (Days) =
 AVERAGEX(
     FILTER(
